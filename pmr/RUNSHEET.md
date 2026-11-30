@@ -17,7 +17,23 @@ Timed runs: from switching to no country until the timed stretch ends, nothing e
 only six debug.log files of 512 KB, so a long run loses PMR lines between backup pulls; `logs\dedicated_server.log`
 logs every tick's wall clock, and the pace is read from there.
 
-## Latest: q138 (test mod) = q137 with no retooling onto an input no one sells
+## Latest: q139 (test mod) = q138 rebuilt from the 1.15.2 game files
+
+Players on 0.5.4-beta, with and without Community Mod Framework, report an empty "Ledger" window with naval mission
+headers that opens on a new game and can't be closed. The 1.15.2 patch (19 Nov) removed the naval mission list from the
+game's screens, and PMR's whole copies of `ingame_hud.gui` and `map_list_panel.gui` still came from 1.15.1, so they
+kept showing it. q139 is q138's code built from the 1.15.2 files: the seven screens PMR replaces whole that the patch
+changed now carry 1.15.2's version with exactly the same PMR edits, and the 1.15.2 company, history and production
+method changes come in with them. The beta fix, 0.5.5-beta, is the same rebuild of 0.5.4-beta. A q138 game carries on;
+the 1.15.2 start-of-game buildings show only in a new game.
+
+| Row | Check | Expected | A null means |
+| --- | --- | --- | --- |
+| L1 | Start a new game with PMR Test alone | No "Ledger" window opens on its own | The empty Ledger is back: the folder still holds a 1.15.1 copy of `ingame_hud.gui` or `map_list_panel.gui`, or another mod in the playset replaces them |
+| L2 | Open a Ledger list from the map (for example a lens's list of states) and close it | It lists rows and closes with its X | It won't close: a screen PMR replaces still misses a 1.15.2 change |
+| L3 | L1 and L2 with Community Mod Framework in the playset | Same as without it | CMF's copy of a Ledger type wins over PMR's: the load order fix from q130 no longer holds |
+
+## q138 (test mod) = q137 with no retooling onto an input no one sells
 
 A Steam player's tooling workshop ran 11% of its levels on Rubber Grips with no rubber in its market, and the game cut
 the whole building's output by 75% (issue #29). You chose on 2026-11-25 (01:18Z) to prevent it and contain it in this
