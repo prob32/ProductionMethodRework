@@ -17,7 +17,34 @@ Timed runs: from switching to no country until the timed stretch ends, nothing e
 only six debug.log files of 512 KB, so a long run loses PMR lines between backup pulls; `logs\dedicated_server.log`
 logs every tick's wall clock, and the pace is read from there.
 
-## Latest: q139 (test mod) = q138 rebuilt from the 1.15.2 game files
+## Latest: q140 (test mod) = q139 with government and university reforms
+
+You asked on 2026-11-30 (20:07Z) for government methods to phase in as bureaucratic reforms, with a progress bar over
+36 months like prestige goods, and chose furniture for Filing Cabinets (20:17Z card). Every government administration
+and university method past the first now phases in over 36 months: at each state's update (every other month) the
+building moves a step of 1/18 from its old method toward the new one, and its bureaucracy, tax capacity, innovation,
+jobs and inputs move with it. Filing Cabinets and Switchboards use 5 furniture a level as well; the reform to Filing
+Cabinets moves only while furniture sells at least 75% of its buy orders in the state's market (Switchboards: telephones,
+as before), and steps back while it sells half or less. A newer technology mid-reform finishes the reform underway at
+once. The building panel shows the method an administration or university runs, or is reforming toward, and while a
+reform runs a bar with its share. The same rule holds for every country. A q139 game carries on: a finished method
+stays; a state partway to Switchboards reads its place afresh from what runs.
+
+1. Use the PMR Test playset with -debug_mode. Start a new game, or load a q139 save, with any country.
+2. Play six game months at any speed. Open a government administration and a university in the building panel
+   (R3) and screenshot each.
+3. Close the game and tell the build thread.
+
+Read `logs\error.log` first (R1).
+
+| Row | Check | Expected | A null means |
+| --- | --- | --- | --- |
+| R1 | error.log | No line naming `pmr_blend`, `pm_pmr_blend`, `pmr_rf` or `pmr_sv_bfill` | Any of them: send back with the line |
+| R2 | Nothing (logs) | `PMR;rec=BLEND` lines for `building_government_administration` and `building_university`, `step=1` with `pos` one higher than that state's last line, about every two months per state while a reform runs | No BLEND line in six months: no reform ran, read R1. Only `step=0` holds: every reform found its goods short, read `fill_furniture` |
+| R3 | Building panel of an administration and of a university | Left of the employment bar, the method's icon in a slot (its name on hover) and, while a reform runs, a bar with a share that grows by 5 or 6% every two months | Empty row: the panel can't read `pmr_rfm`/`pmr_rfp`, send back. Icon but no bar in a state R2 shows reforming: the bar's test failed, send back |
+| R4 | Nothing (logs) | A Filing Cabinets reform line (`newest=2`) steps up only with `fill_furniture` at 0.75 or more, and down at 0.50 or less | It steps up at a lower fill: the furniture rule did not load, send back |
+
+## q139 (test mod) = q138 rebuilt from the 1.15.2 game files
 
 Players on 0.5.4-beta, with and without Community Mod Framework, report an empty "Ledger" window with naval mission
 headers that opens on a new game and can't be closed. The 1.15.2 patch (19 Nov) removed the naval mission list from the

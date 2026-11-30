@@ -1372,11 +1372,26 @@ PRINCIPLE_THROUGHPUT = 0.25
 # at once, as before. The blends are methods of their own (pm_pmr_blend_<b>_<i>_<k>: k tenths of ladder method i over
 # method i-1), self-locked and hidden so only PMR sets them; so is a blended method no history file starts, so the AI
 # can't jump to it past the blend. No construction: vanilla switches these for free.
-SUPPLY_BLEND = {'building_government_administration': ('pmg_base_building_government_administration', ['pm_switch_boards'])}
-BLEND_STEPS = 10
+# Pat 2026-11-30 20:07Z ("can we implement this into our beta", on a Discord thread: government methods are bureaucratic
+# reforms that take time to spread through an organisation, "perhaps a implementation progress bar over 36 months - the
+# same a prestige goods"): REFORM's groups reach EVERY ladder method past the first through the blend, a step at each
+# state's update, so a new method takes REFORM_MONTHS to phase in (vanilla's prestige goods journal entries take 36
+# months too). SUPPLY_BLEND now names the ladder methods whose step up also waits for supply, and whose step back
+# follows a shortage; every other reform only moves up. A newer technology mid-reform finishes the one underway at
+# once (the range starts at the method before the newest). The building panel shows the method and, while a reform
+# runs, a progress bar (reform_row).
+REFORM_MONTHS = 36
+REFORM = {'building_government_administration': 'pmg_base_building_government_administration',
+          'building_university': 'pmg_base_building_university'}
+SUPPLY_BLEND = {'building_government_administration': ['pm_vertical_filing_cabinets', 'pm_switch_boards']}
+# Pat 2026-11-30 20:17Z (card "Yes, 5 furniture a level"): Filing Cabinets and Switchboards use furniture too, per level
+# of workforce like their paper, and the reform to Filing Cabinets waits for furniture as Switchboards waits for
+# telephones. The supply rule watches the goods a method adds that the one before it does not use.
+REFORM_INPUTS = {'pm_vertical_filing_cabinets': {'furniture': 5}, 'pm_switch_boards': {'furniture': 5}}
+BLEND_STEPS = REFORM_MONTHS // TICK_EVERY   # one step an update
 BLEND_UP = 0.75
 BLEND_DOWN = 0.5
-BLEND_INFO = {}   # {(building key, group): {'ladder', 'techs', 'adds', 'keys'}}; filled by supply_blends before any effect
+BLEND_INFO = {}   # {(building key, group): {'ladder', 'techs', 'adds', 'keys', 'tex'}}; filled by supply_blends before any effect
 
 
 def blend_fill_values():
@@ -2758,7 +2773,7 @@ def main():
             auto.setdefault(bk, []).append((g, order, by_law, techs, elec))
     report['auto_best'] = [{'building': bk, 'group': g, 'best_first': order, 'by_law': by_law}
                            for bk, gl in auto.items() for g, order, by_law, *_t in gl]
-    # SUPPLY_BLEND (Pat 2026-11-11 22:12Z "Follow supply"): those ladders step through blends of their two newest methods
+    # REFORM (Pat 2026-11-30 20:07Z; SUPPLY_BLEND, 2026-11-11 22:12Z "Follow supply"): those ladders step through blends
     supply_pms, supply_loc = supply_blends(game, auto, pms, group_src)
     report['supply_blend'] = [{'building': bk, 'group': g, 'ladder': i['ladder'], 'adds': {str(k): v for k, v in i['adds'].items()}}
                               for (bk, g), i in BLEND_INFO.items()]
@@ -3180,7 +3195,7 @@ def main():
     write('common/production_methods/pmr_frame_production_methods.txt', header + frames.FRAME_DOC + '\n'.join(frame_pms))
     if supply_pms:
         write('common/production_methods/pmr_supply_blend_production_methods.txt', header
-              + '# SUPPLY_BLEND (tools/pmr/generate.py): pm_pmr_blend_<b>_<i>_<k> is k tenths of ladder method i over method\n'
+              + f'# REFORM (tools/pmr/generate.py): pm_pmr_blend_<b>_<i>_<k> is k / {BLEND_STEPS} of ladder method i over method\n'
               + '# i-1, every modifier weighted so. Each unlocks only while it runs itself; pmr_blend_<b> sets them.\n\n'
               + supply_pms)
     if not RELEASE:
@@ -10163,7 +10178,7 @@ AUTO_TRIP = 3   # AUTO_BEST switches one building may make from method changes i
 
 
 def supply_blends(game, auto, pms, group_src):
-    """SUPPLY_BLEND: the blend methods (text), their names (loc lines), and BLEND_INFO for auto_best_effects. Each blend
+    """REFORM: the blend methods (text), their names (loc lines), and BLEND_INFO for auto_best_effects. Each blend
     is the two ladder methods' modifiers weighted k/BLEND_STEPS, so its goods, jobs and bureaucracy sit between them."""
     hist = ''
     src = os.path.join(game, 'common', 'history', 'buildings')
@@ -10191,22 +10206,39 @@ def supply_blends(game, auto, pms, group_src):
         return f'{x:.3f}'.rstrip('0').rstrip('.') if x != int(x) else str(int(x))
 
     text, loc = [], []
-    for bk, (g, targets) in SUPPLY_BLEND.items():
+    if not set(SUPPLY_BLEND) <= set(REFORM):
+        raise SystemExit(f'SUPPLY_BLEND: {sorted(set(SUPPLY_BLEND) - set(REFORM))} not in REFORM')
+    for bk, g in REFORM.items():
         entry = [e for e in auto.get(bk, []) if e[0] == g]
         if len(entry) != 1 or entry[0][2]:
-            raise SystemExit(f'SUPPLY_BLEND: {bk} {g} is not a technology ladder of AUTO_BEST; update SUPPLY_BLEND')
+            raise SystemExit(f'REFORM: {bk} {g} is not a technology ladder of AUTO_BEST; update REFORM')
         _g, order, _by_law, techs, elec = entry[0]
         ladder = list(reversed(order))   # oldest first
+        targets = ladder[1:]
+        gated = SUPPLY_BLEND.get(bk, [])
         if elec:
-            raise SystemExit(f'SUPPLY_BLEND: {g} has an electric method; the blend asks no electricity')
-        if not set(targets) <= set(ladder[1:]):
-            raise SystemExit(f'SUPPLY_BLEND: {sorted(set(targets) - set(ladder[1:]))} not past the first method of {g}')
+            raise SystemExit(f'REFORM: {g} has an electric method; the blend asks no electricity')
+        if not set(gated) <= set(targets):
+            raise SystemExit(f'SUPPLY_BLEND: {sorted(set(gated) - set(targets))} not past the first method of {g}')
         m = [mods(pms[p][0]) for p in ladder]
-        adds, keys = {}, {}
+        for p, extra in REFORM_INPUTS.items():
+            if p not in ladder:
+                continue
+            n, psrc = pms[p]
+            bm = pdx.get(n.value, 'building_modifiers')
+            ws = pdx.get(bm.value, 'workforce_scaled') if bm is not None and bm.is_block else None
+            if ws is None or not ws.is_block:
+                raise SystemExit(f'REFORM_INPUTS: {p} has no building_modifiers workforce_scaled block; update REFORM_INPUTS')
+            for gd, amount in extra.items():
+                k = ('building_modifiers', 'workforce_scaled', f'goods_input_{gd}_add')
+                m[ladder.index(p)][k] = m[ladder.index(p)].get(k, 0) + amount
+                psrc.inserts.append((ws.end - 1, f'\tgoods_input_{gd}_add = {amount}  # PMR: REFORM_INPUTS\n\t\t'))
+        adds, keys = {}, {}   # adds: every reformed ladder index, with the goods its supply rule watches (none ungated)
         for i in [ladder.index(t) for t in targets]:
             a, b = m[i - 1], m[i]
             adds[i] = sorted({k[2][len('goods_input_'):-len('_add')] for k in b
-                              if k[2].startswith('goods_input_') and k[2].endswith('_add') and b[k] > a.get(k, 0)})
+                              if k[2].startswith('goods_input_') and k[2].endswith('_add') and b[k] > 0 and not a.get(k, 0)}
+                             ) if ladder[i] in gated else []
             tex = pdx.get(pms[ladder[i]][0].value, 'texture')
             for k in range(1, BLEND_STEPS):
                 key = f'pm_pmr_blend_{short(bk)}_{i}_{k}'
@@ -10215,12 +10247,14 @@ def supply_blends(game, auto, pms, group_src):
                 body = {}
                 for mk in sorted(set(a) | set(b), key=lambda x: (x[0], x[1], x[2])):
                     v = a.get(mk, 0) * (1 - t) + b.get(mk, 0) * t
+                    if 'employment' in mk[2]:
+                        v = round(v)   # whole jobs, as every other method has
                     if abs(v) > 1e-9:
                         body.setdefault(mk[0], {}).setdefault(mk[1], []).append(f'\t\t\t{mk[2]} = {num(v)}\n')
                 text.append(f'{key} = {{\n'
                             + (f'\ttexture = "{tex.value}"\n' if tex is not None else '')
                             + (f'\tunlocking_technologies = {{ {" ".join(techs[ladder[i]])} }}\n' if techs[ladder[i]] else '')
-                            + f'\tunlocking_production_methods = {{ {key} }}  # PMR: only PMR sets it (SUPPLY_BLEND)\n'
+                            + f'\tunlocking_production_methods = {{ {key} }}  # PMR: only PMR sets it (REFORM)\n'
                             + '\tis_hidden_when_unavailable = yes\n'
                             + ''.join(f'\t{sec} = {{\n' + ''.join(f'\t\t{sc} = {{\n' + ''.join(lines) + '\t\t}\n'
                                                                    for sc, lines in scs.items()) + '\t}\n'
@@ -10228,25 +10262,29 @@ def supply_blends(game, auto, pms, group_src):
                             + '}\n')
                 loc.append(f' {key}:0 "${ladder[i]}$ {k * 100 // BLEND_STEPS}%"')
         gsrc, gpm = group_src[g]
-        gsrc.inserts.append((gpm.end - 1, ''.join(f'\t{keys[(i, k)]}  # PMR: blend toward {ladder[i]} (SUPPLY_BLEND)\n\t'
+        gsrc.inserts.append((gpm.end - 1, ''.join(f'\t{keys[(i, k)]}  # PMR: reform toward {ladder[i]} (REFORM)\n\t'
                                                   for i in sorted(adds) for k in range(1, BLEND_STEPS))))
         # a blended method no history file starts: self-locked too, so the AI can't skip the blend to it
         for p in targets:
             if not re.search(r'["\s{]' + re.escape(p) + r'["\s}]', hist):
                 n, psrc = pms[p]
-                psrc.inserts.append((n.end - 1, f'\tunlocking_production_methods = {{ {p} }}  # PMR: only PMR sets it (SUPPLY_BLEND)\n'))
-        BLEND_INFO[(bk, g)] = {'ladder': ladder, 'techs': techs, 'adds': adds, 'keys': keys}
+                psrc.inserts.append((n.end - 1, f'\tunlocking_production_methods = {{ {p} }}  # PMR: only PMR sets it (REFORM)\n'))
+        texs = [pdx.get(pms[p][0].value, 'texture') for p in ladder]
+        BLEND_INFO[(bk, g)] = {'ladder': ladder, 'techs': techs, 'adds': adds, 'keys': keys,
+                               'tex': [t.value.strip('"') if t is not None else GENERIC_ICON for t in texs]}
     return '\n'.join(text), loc
 
 
 def blend_effect(bk, g):
-    """State scope: SUPPLY_BLEND's group g of bk on its place (pmr_bp_<b>: BLEND_STEPS x a ladder index, or a blend
+    """State scope: REFORM's group g of bk on its place (pmr_rf_<b>: BLEND_STEPS x a ladder index, or a blend
     between). The newest ladder method the owner has is its place, or, for a blended one, the range from the method
-    before it, where the place steps once in the state's update month (pmr_ph 2, guarded by pmr_bs_<b>)."""
+    before it, where the place steps once in the state's update month (pmr_ph 2, guarded by pmr_bs_<b>). pmr_rfm_<b>
+    (the ladder index of the method shown) and pmr_rfp_<b> (its share, 1 once it runs alone) are for reform_row.
+    q140 renamed the place from pmr_bp_<b> (10 steps), so a save from before reads it afresh from what runs."""
     info, b, n = BLEND_INFO[(bk, g)], short(bk), BLEND_STEPS
     ladder, techs, adds, keys = info['ladder'], info['techs'], info['adds'], info['keys']
     top = len(ladder) - 1
-    pos = f'var:pmr_bp_{b}'
+    pos = f'var:pmr_rf_{b}'
     spec = lambda key: f'building_type = {bk} production_method = {key}'   # noqa: E731
     method = {i * n: ladder[i] for i in range(len(ladder))}
     method.update({(i - 1) * n + k: keys[(i, k)] for (i, k) in keys})
@@ -10261,25 +10299,25 @@ def blend_effect(bk, g):
     def short_of(i):
         return ('OR = { ' + ' '.join(f'market ?= {{ mg:{gd} ?= {{ pmr_blend_fill <= {BLEND_DOWN} }} }}' for gd in adds[i])
                 + ' }') if adds[i] else 'always = no'
-    o = [f'# State scope: {g} of {bk} on its blend (SUPPLY_BLEND).\npmr_blend_{b} = {{\n'
+    o = [f'# State scope: {g} of {bk} on its blend (REFORM).\npmr_blend_{b} = {{\n'
          '\t# the newest ladder method the owner has the technologies for\n'
          '\tset_variable = { name = pmr_bn value = 0 }\n']
     for j, i in enumerate(range(top, 0, -1)):
         o.append(f'\t{"if" if j == 0 else "else_if"} = {{ limit = {{ owner = {{ {has(i)} }} }} set_variable = {{ name = pmr_bn value = {i} }} }}\n')
     o.append('\t# where it stands, read from what runs the first time\n'
-             f'\tif = {{\n\t\tlimit = {{ NOT = {{ has_variable = pmr_bp_{b} }} }}\n\t\tset_variable = {{ name = pmr_bp_{b} value = 0 }}\n')
+             f'\tif = {{\n\t\tlimit = {{ NOT = {{ has_variable = pmr_rf_{b} }} }}\n\t\tset_variable = {{ name = pmr_rf_{b} value = 0 }}\n')
     for v, key in sorted(method.items()):
         if v:
             o.append(f'\t\tif = {{ limit = {{ is_production_method_active = {{ {spec(key)} }} }} '
-                     f'set_variable = {{ name = pmr_bp_{b} value = {v} }} }}\n')
+                     f'set_variable = {{ name = pmr_rf_{b} value = {v} }} }}\n')
     o.append('\t}\n'
              '\t# its range: the newest method, or for a blended one from the method before it; outside it, to its nearer end\n')
     for j, i in enumerate(range(top, -1, -1)):
         lo = (i - 1) * n if i in adds else i * n
         o.append(f'\t{"if" if j == 0 else "else_if"} = {{ limit = {{ var:pmr_bn = {i} }} '
-                 f'set_variable = {{ name = pmr_bp_lo value = {lo} }} set_variable = {{ name = pmr_bp_hi value = {i * n} }} }}\n')
-    o.append(f'\tif = {{ limit = {{ {pos} < var:pmr_bp_lo }} set_variable = {{ name = pmr_bp_{b} value = var:pmr_bp_lo }} }}\n'
-             f'\tif = {{ limit = {{ {pos} > var:pmr_bp_hi }} set_variable = {{ name = pmr_bp_{b} value = var:pmr_bp_hi }} }}\n'
+                 f'set_variable = {{ name = pmr_rf_lo value = {lo} }} set_variable = {{ name = pmr_rf_hi value = {i * n} }} }}\n')
+    o.append(f'\tif = {{ limit = {{ {pos} < var:pmr_rf_lo }} set_variable = {{ name = pmr_rf_{b} value = var:pmr_rf_lo }} }}\n'
+             f'\tif = {{ limit = {{ {pos} > var:pmr_rf_hi }} set_variable = {{ name = pmr_rf_{b} value = var:pmr_rf_hi }} }}\n'
              '\t# the state\'s update (pmr_ph 2 after state_turn), once: a step toward the newest while the goods it adds are\n'
              '\t# in supply, back while one is short\n'
              f'\tif = {{\n\t\tlimit = {{ has_variable = pmr_ph var:pmr_ph = 2 NOT = {{ has_variable = pmr_bs_{b} }} }}\n'
@@ -10287,28 +10325,33 @@ def blend_effect(bk, g):
              '\t\tset_variable = { name = pmr_bd value = 0 }\n')
     for j, i in enumerate(sorted(adds, reverse=True)):
         o.append(f'\t\t{"if" if j == 0 else "else_if"} = {{\n\t\t\tlimit = {{ var:pmr_bn = {i} }}\n'
-                 f'\t\t\tif = {{ limit = {{ {pos} < var:pmr_bp_hi {supplied(i)} }} set_variable = {{ name = pmr_bd value = 1 }} }}\n'
-                 f'\t\t\telse_if = {{ limit = {{ {pos} > var:pmr_bp_lo {short_of(i)} }} set_variable = {{ name = pmr_bd value = -1 }} }}\n'
+                 f'\t\t\tif = {{ limit = {{ {pos} < var:pmr_rf_hi {supplied(i)} }} set_variable = {{ name = pmr_bd value = 1 }} }}\n'
+                 f'\t\t\telse_if = {{ limit = {{ {pos} > var:pmr_rf_lo {short_of(i)} }} set_variable = {{ name = pmr_bd value = -1 }} }}\n'
                  '\t\t}\n')
     fills = sorted({gd for gl in adds.values() for gd in gl})
-    o.append(f'\t\tchange_variable = {{ name = pmr_bp_{b} add = var:pmr_bd }}\n'
+    o.append(f'\t\tchange_variable = {{ name = pmr_rf_{b} add = var:pmr_bd }}\n'
              + ('' if RELEASE else
-                '\t\t# the BLEND line: every move, and each update of the capital in a blended range (a hold: step=0)\n'
-                '\t\tif = {\n\t\t\tlimit = { var:pmr_bp_hi > var:pmr_bp_lo OR = { NOT = { var:pmr_bd = 0 } is_capital = yes } }\n'
+                '\t\t# the BLEND line: every move, and each update of the capital short of the newest (a hold: step=0)\n'
+                f'\t\tif = {{\n\t\t\tlimit = {{ OR = {{ NOT = {{ var:pmr_bd = 0 }} AND = {{ is_capital = yes {pos} < var:pmr_rf_hi }} }} }}\n'
                 + ''.join(f'\t\t\tset_variable = {{ name = pmr_bf_{gd} value = pmr_sv_bfill_{gd} }}\n' for gd in fills)
                 + f'\t\t\tdebug_log = "PMR;rec=BLEND;date=[TimeKeeper.GetCurrentDate.GetString];'
                 f'country=[THIS.GetState.GetOwner.GetNameNoFormatting];state=[THIS.GetState.GetNameNoFormatting];building={bk};'
-                f"pos=[THIS.Var('pmr_bp_{b}').GetValue|0];step=[THIS.Var('pmr_bd').GetValue|0];newest=[THIS.Var('pmr_bn').GetValue|0]"
+                f"pos=[THIS.Var('pmr_rf_{b}').GetValue|0];step=[THIS.Var('pmr_bd').GetValue|0];newest=[THIS.Var('pmr_bn').GetValue|0]"
                 + ''.join(f";fill_{gd}=[THIS.Var('pmr_bf_{gd}').GetValue|2]" for gd in fills) + '"\n'
                 + ''.join(f'\t\t\tremove_variable = pmr_bf_{gd}\n' for gd in fills) + '\t\t}\n')
              + '\t\tremove_variable = pmr_bd\n\t}\n'
              '\t# the method of that place, unless it runs\n')
+    def shown(v):
+        """pmr_rfm_<b> and pmr_rfp_<b> at place v"""
+        i, k = -(-v // n), v % n
+        return (f'set_variable = {{ name = pmr_rfm_{b} value = {i} }} '
+                f'set_variable = {{ name = pmr_rfp_{b} value = {round(k / n, 4) if k else 1} }} ')
     for j, (v, key) in enumerate(sorted(method.items())):
-        o.append(f'\t{"if" if j == 0 else "else_if"} = {{ limit = {{ {pos} = {v} }} '
+        o.append(f'\t{"if" if j == 0 else "else_if"} = {{ limit = {{ {pos} = {v} }} {shown(v)}'
                  f'if = {{ limit = {{ NOT = {{ is_production_method_active = {{ {spec(key)} }} }} }} '
                  f'activate_production_method = {{ {spec(key)} }} '
                  f'if = {{ limit = {{ owner = {{ is_player = yes }} }} {flush_log("AUTO", bk, ";method=" + key)} }} }} }}\n')
-    o.append('\tremove_variable = pmr_bn\n\tremove_variable = pmr_bp_lo\n\tremove_variable = pmr_bp_hi\n}\n\n')
+    o.append('\tremove_variable = pmr_bn\n\tremove_variable = pmr_rf_lo\n\tremove_variable = pmr_rf_hi\n}\n\n')
     return ''.join(o)
 
 
@@ -10327,7 +10370,7 @@ def auto_best_effects(auto):
         o.append(f'# State scope: {bk} on its best methods, newest first.\npmr_auto_{short(bk)} = {{\n')
         for g, order, by_law, techs, elec in gl:
             if (bk, g) in BLEND_INFO:
-                o.append(f'\t# {g}, following supply (SUPPLY_BLEND)\n\tpmr_blend_{short(bk)} = yes\n')
+                o.append(f'\t# {g}, a reform at a time (REFORM)\n\tpmr_blend_{short(bk)} = yes\n')
                 continue
             o.append(f'\t# {g}' + (', set by laws' if by_law else '') + '\n')
             for j, p in enumerate(order):
@@ -11526,6 +11569,36 @@ def bar_row(bk, bars, recipe=''):
             + f'{ind}}}\n\t\t\t\t}}\n')
 
 
+def reform_row(bk):
+    """REFORM: the details panel's PMs row for an administration or a university (whose method grid PMR hides): the
+    method it runs, or is reforming toward, in a slot (its name on hover), and while the reform runs a progress bar
+    with its share. Names, numbers and icons only (Pat 2026-10-18). pmr_rfm_<b> and pmr_rfp_<b> come from
+    pmr_blend_<b>; before its first run neither is set and the row is empty."""
+    (g, info), = [(g, i) for (k, g), i in BLEND_INFO.items() if k == bk]
+    b, ind = short(bk), '\t\t\t\t\t'
+    i2, i3 = ind + '\t\t', ind + '\t\t\t'
+    v = lambda name: f"Building.GetState.MakeScope.Var('{name}_{b}')"    # noqa: E731
+    icons = ''.join(f'{i3}icon = {{\n{i3}\tvisible = "[EqualTo_CFixedPoint({v('pmr_rfm')}.GetValue, \'(CFixedPoint){i}\')]"\n'
+                    f'{i3}\tsize = {{ 50 50 }}\n{i3}\tparentanchor = center\n{i3}\ttexture = "{t}"\n{i3}\ttooltip = "{p}"\n{i3}}}\n'
+                    for i, (p, t) in enumerate(zip(info['ladder'], info['tex'])))
+    running = f"LessThan_CFixedPoint({v('pmr_rfp')}.GetValue, '(CFixedPoint)1')"
+    return (f'\n\t\t\t\t# PMR: reform of {bk} (REFORM)\n\t\t\t\twidget = {{\n{ind}visible = "[{is_type(bk)}]"\n'
+            f'{ind}size = {{ {BAR_X + BAR_W} 80 }}\n'
+            f'{ind}flowcontainer = {{\n{ind}\tvisible = "[And({v('pmr_rfm')}.IsSet, {v('pmr_rfp')}.IsSet)]"\n'
+            f'{ind}\tposition = {{ {BAR_X} 0 }}\n{ind}\tparentanchor = vcenter\n{ind}\tignoreinvisible = yes\n'
+            f'{ind}\tspacing = {BAR_GAP}\n'
+            f'{ind}\twidget = {{\n{i2}size = {{ 58 58 }}\n{i2}parentanchor = vcenter\n'
+            f'{i2}background = {{\n{i2}\tusing = entry_bg_simple\n{i2}}}\n' + icons + f'{ind}\t}}\n'
+            f'{ind}\twidget = {{\n{i2}visible = "[{running}]"\n{i2}size = {{ {BAR_W - 58 - BAR_GAP} {BAR_H} }}\n'
+            f'{i2}parentanchor = vcenter\n'
+            f'{i2}default_progressbar_horizontal = {{\n{i3}size = {{ 100% 100% }}\n'
+            f'{i3}blockoverride "values" {{\n{i3}\tmin = 0\n{i3}\tmax = 1\n'
+            f'{i3}\tvalue = "[FixedPointToFloat({v('pmr_rfp')}.GetValue)]"\n{i3}}}\n{i2}}}\n'
+            f'{i2}textbox = {{\n{i3}parentanchor = center\n{i3}autoresize = yes\n{i3}align = nobaseline\n'
+            f'{i3}alwaystransparent = yes\n{i3}raw_text = "[{v('pmr_rfp')}.GetValue|%0]"\n{i2}}}\n'
+            f'{ind}\t}}\n{ind}}}\n\t\t\t\t}}\n')
+
+
 def recipe_bar(bk, b, textures, second=None):
     """The recipe bar for one building type, beside the details panel's employment bar, and the type's first
     second-group bar (second, (slices, tooltip) from second_bars) beside the cash reserves bar (bar_row). Pat,
@@ -12384,7 +12457,10 @@ def patch_building_panel(recipe_tex, text, opt_ui=None, also=(), auto_ui=None, p
     in_row = {bk: (1 if bk in recipe_tex else 2) for bk in seconds}
     text = text.replace(anchor, anchor + ''.join(recipe_bar(bk, short(bk), recipe_tex[bk], (seconds[bk] or [None])[0])
                                                  for bk in buildings)
-                        + ''.join(bar_row(bk, seconds[bk][:2]) for bk in seconds if bk not in recipe_tex and seconds[bk]))
+                        + ''.join(bar_row(bk, seconds[bk][:2]) for bk in seconds if bk not in recipe_tex and seconds[bk])
+                        + ''.join(reform_row(bk) for bk, _g in BLEND_INFO))
+    if any(seconds.get(bk) or bk in recipe_tex for bk, _g in BLEND_INFO):
+        raise SystemExit('building_details_panel.gui: a REFORM type has a method bar too; the reform row would cover it')
     text = patch_action_buttons(patch_input_mults(text), buildings)
     return patch_option_bars(patch_owners(text, recipe_tex), opt_ui, auto_ui, pick_ui or {}, in_row)
 
